@@ -1,0 +1,104 @@
+# MixBuddy Lab
+
+Builds training data for [MixBuddy](https://github.com/brahimaann/mixbuddyfl)
+without making MixBuddy heavier.
+
+The lab measures songs (stems and full mixes) and boils them down to one small
+file, `targets.json`: the normal range of each mixing metric across many
+songs, split by genre. MixBuddy only reads that file. It gets no new
+dependencies, and nothing heavy runs while you mix.
+
+```
+datasets / your stems / reference crate
+        |  python -m lab extract   (slow, resumable, run overnight)
+        v
+out/features/<source>/<song>.json   (a few KB per song)
+        |  python -m lab build     (seconds)
+        v
+out/targets.json   ->  copy into MixBuddy
+```
+
+The lab loads MixBuddy's own `mcp_server/dsp.py` for loudness, peak and
+stereo measurements, so a number here means the same as in MixBuddy.
+
+## What it measures
+
+For the mix and each stem (vocals, drums, bass, other):
+
+| Metric | What it tells MixBuddy |
+|---|---|
+| `lufs`, `true_peak_dbfs`, `crest_db`, `level_range_db` | Loudness, peaks, how squashed, how much level moves |
+| `band_share_db.<band>` | Tonal balance: each of MixBuddy's 6 bands as a share of the stem's energy |
+| `centroid_hz`, `rolloff85_hz` | Brightness |
+| `transient_ratio` | Punch vs. sustain (harmonic/percussive split by median filtering) |
+| `correlation`, `side_minus_mid_db.{low,mid,high}` | Width, mono bass, reverb/stereo spread |
+
+Between stems (`relations`):
+
+| Metric | Meaning |
+|---|---|
+| `vocal_over_beat_db` | Vocal minus everything else while the vocal is active |
+| `vocal_over_beat_by_band_db.<band>` | Same, per band (is the vocal winning at 2-6 kHz?) |
+| `vocal_masking_index.<band>` | Share of time the beat is within 3 dB of the vocal in that band |
+| `stem_vs_mix_db.<stem>` | Each stem's level against the full mix |
+| `low_end_bass_minus_drums_db` | Who owns 40-120 Hz: bass/808 or kick |
+
+`targets.json` stores p10/p25/p50/p75/p90 for each metric, not an average.
+Two good mixes in different styles average out to a mediocre one, but both
+sit inside the range. Outside p10-p90 means "worth a look", not "wrong".
+
+## Setup (Windows)
+
+```
+cd mixbuddy-lab
+pip install -r requirements.txt
+set MIXBUDDY_REPO=C:\Users\brahi\mix-buddy
+```
+
+## Datasets
+
+| Source | `--source` | Layout it expects | Notes |
+|---|---|---|---|
+| [MUSDB18-HQ](https://zenodo.org/records/3338373) | `musdb` | `train/`, `test/`, one folder per song with `mixture.wav`, `vocals.wav`, `drums.wav`, `bass.wav`, `other.wav` | Start here. 150 songs, ~23 GB. Mostly pop/rock. |
+| [MoisesDB](https://github.com/moises-ai/moises-db) | `moises` | `<uuid>/data.json` + stem folders | 240 songs, 12 genres incl. rap. Mix = sum of stems. |
+| [MedleyDB](https://medleydb.weebly.com/) | `medley` | `<Song>/<Song>_MIX.wav`, `_STEMS/`, `_METADATA.yaml` | Needs an access request. |
+| Your own stems | `stems` | `<root>/[<genre>/]<song>/*.wav` | FL "Split mixer tracks" exports. Files are sorted by name: vox/vocal/adlib/hook -> vocals, kick/snare/hat/perc -> drums, 808/bass -> bass, mix/master -> mix. |
+| Reference crate | `crate` | `<root>/<genre>/*.wav` | Songs you like. Mix-level metrics only. This is how rap/R&B gets in. |
+
+Skipped on purpose: DSD100 (already inside MUSDB18), AAM (synthetic MIDI
+renders, not real mixes).
+
+**Licences:** MUSDB18-HQ, MoisesDB and MedleyDB are non-commercial. Fine for
+personal training data. `targets.json` lists every source and its licence;
+look again before using it in anything sold.
+
+## Run it
+
+```
+python -m lab extract --source musdb --root D:\datasets\musdb18hq
+python -m lab extract --source crate --root D:\refs           (genre = subfolder name)
+python -m lab extract --source stems --root D:\my-stems --genre rap
+python -m lab build
+python -m lab compare D:\bounces\my_mix.wav --group genre:rap
+```
+
+- Only the middle 90 seconds of each song is analyzed by default
+  (`--max-seconds 0` for whole songs). That keeps a laptop run near 10-20 s
+  per song: MUSDB18-HQ takes about an hour.
+- Stop any time with Ctrl+C. Songs already done are skipped next run.
+  `--limit 20` does 20 songs and stops.
+- Errors go to `out/features/<source>/_errors.log` and the run continues.
+
+## Test
+
+```
+python tests/test_pipeline.py
+```
+
+## Not in here (and why)
+
+Differentiable mixing consoles, audio-effect embeddings, MEGAMI-style domain
+adaptation, graph pruning and Diff2Mix all need PyTorch and a GPU, and their
+output doesn't map to FL plugin moves. Planned next instead: synthetic test
+cases (known EQ/compression applied to dry vocals) to check MixBuddy's
+detectors are measuring what they claim.
