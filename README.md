@@ -125,6 +125,22 @@ personal, so they stay out of `targets.json`):
   peaks, clipping, noise floor, tone (also in MixBuddy's six bands), sibilance
   peak and pitch.
 
+## Beat-aware targets, history, vocal chain
+
+- `python -m lab build` also writes `conditional` into targets.json: linear
+  "expected value given the arrangement" models (Ledoit-Wolf Gaussian
+  conditioning) for low-mids, presence, width and vocal level. A target is
+  kept only if 5-fold CV beats the plain genre median by 5%+.
+- `python -m lab library` writes `out/library.json` (one row per song) for
+  MixBuddy's `compare_to_song`.
+- `tools/own_history.py` writes `history.json` (every dated bounce with its
+  beat-aware residuals) for MixBuddy's `session_brief`.
+- `tools/vocal_chain.py` lines raw takes up with the Demucs vocal of the same
+  song's bounce and writes `vocal_chain.json`: what your chain does per band.
+
+Copy targets.json, library.json, history.json and vocal_chain.json to
+`%USERPROFILE%\.mix-buddy\`.
+
 ## Run it
 
 ```
