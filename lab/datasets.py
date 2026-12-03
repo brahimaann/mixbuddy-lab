@@ -16,7 +16,7 @@ import os
 import re
 from dataclasses import dataclass, field
 
-AUDIO_EXT = (".wav", ".flac", ".aif", ".aiff")
+AUDIO_EXT = (".wav", ".flac", ".aif", ".aiff", ".mp3")
 GROUPS = ("vocals", "drums", "bass", "other")
 
 

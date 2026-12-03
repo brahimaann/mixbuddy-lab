@@ -111,6 +111,20 @@ it overnight or in the cloud. Crate songs are tagged `stage: master`.
 crest: a pre-master mix shouldn't be told to match a finished master's
 level. Use `--stage master` for a finished master.
 
+## Your own bounces and vocal takes
+
+`tools/` holds the scripts used to learn from your old work (results are
+personal, so they stay out of `targets.json`):
+
+- `tools/own_bounces.py MANIFEST EXCERPT_DIR OUT_DIR` measures bounce
+  excerpts and reads song / date / version / mix-vs-master from the file
+  name (`SONG.52926.mas.wav`, `SONG.ver2.wav`, ...).
+- `tools/own_demix.py WORK_DIR EXCERPT_DIR N` splits your N most-bounced
+  songs with Demucs to get vocal-vs-beat numbers.
+- `tools/vocal_takes.py LIST OUT.jsonl [ROOT]` profiles raw takes: level,
+  peaks, clipping, noise floor, tone (also in MixBuddy's six bands), sibilance
+  peak and pitch.
+
 ## Run it
 
 ```
