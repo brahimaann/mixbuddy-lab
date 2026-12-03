@@ -23,6 +23,7 @@ LICENSES = {
     "medley": "MedleyDB: CC BY-NC-SA 4.0 (non-commercial).",
     "stems": "Your own stems: yours.",
     "crate": "Reference tracks you own: only aggregate numbers are stored, never audio.",
+    "music": "Your own music library: only aggregate numbers are stored, never audio.",
 }
 PCTS = (10, 25, 50, 75, 90)
 MIN_N = 5
@@ -67,7 +68,10 @@ def build(features_dir, out_path, min_n=MIN_N):
         src, gen = res.get("source", "unknown"), _genre(res.get("genre"))
         sources[src] = sources.get(src, 0) + 1
         stage = res.get("stage", "master" if src == "crate" else "mix")
-        for grp in ("all", f"genre:{gen}", f"source:{src}", f"stage:{stage}"):
+        grps = ["all", f"genre:{gen}", f"source:{src}", f"stage:{stage}"]
+        if res.get("style"):
+            grps.append(f"style:{gen}/{_genre(res['style'])}")
+        for grp in grps:
             bucket = groups.setdefault(grp, {"n_songs": 0, "metrics": {}})
             bucket["n_songs"] += 1
             for k, v in m.items():
