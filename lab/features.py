@@ -15,7 +15,10 @@ import numpy as np
 from scipy.ndimage import median_filter
 from scipy.signal import stft
 
-from .dsp_bridge import dsp
+try:  # inside MixBuddy Lab
+    from .dsp_bridge import dsp
+except ImportError:  # vendored into MixBuddy as mcp_server/lab_features.py
+    import dsp
 
 HOP_S = 0.1          # envelope frame hop (100 ms)
 WIN = 4096           # STFT window at 44.1/48 kHz (~90 ms)

@@ -21,6 +21,16 @@ out/targets.json   ->  copy into MixBuddy
 The lab loads MixBuddy's own `mcp_server/dsp.py` for loudness, peak and
 stereo measurements, so a number here means the same as in MixBuddy.
 
+## Using the result in MixBuddy
+
+Copy `out/targets.json` to `%USERPROFILE%\.mix-buddy\targets.json` (or set
+`MIXBUDDY_TARGETS`). MixBuddy's `compare_to_targets` tool then checks a mix,
+plus an optional vocal and beat bounce, against it.
+
+`lab/features.py` is copied byte-for-byte into MixBuddy as
+`mcp_server/lab_features.py`, so both sides measure the same way. If you
+change it here, copy it there too.
+
 ## What it measures
 
 For the mix and each stem (vocals, drums, bass, other):
