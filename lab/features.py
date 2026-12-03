@@ -239,3 +239,23 @@ def between_stems(envs: dict) -> dict:
         d = total(stems["drums"])[idx].sum()
         out["low_end_bass_minus_drums_db"] = round(float(_db(b) - _db(d)), 2)
     return out
+
+
+def rough_bpm(mono: np.ndarray, fs: int) -> float:
+    """Tempo guess from spectral-flux autocorrelation, 70-180 BPM, middle 60 s.
+    Rough: half/double-time mix-ups are common, so use it to find songs that
+    move alike, not as a tempo readout."""
+    n = int(60 * fs)
+    if len(mono) > n:
+        s = (len(mono) - n) // 2
+        mono = mono[s:s + n]
+    _, _, Z = stft(mono, fs, nperseg=2048, noverlap=1536)
+    S = np.log1p(np.abs(Z))
+    flux = np.maximum(np.diff(S, axis=1), 0).sum(0)
+    flux = flux - flux.mean()
+    ac = np.correlate(flux, flux, "full")[len(flux) - 1:]
+    lags = np.arange(len(ac)) * 512 / fs
+    ok = (lags > 60 / 180) & (lags < 60 / 70)
+    if not ok.any():
+        return 0.0
+    return round(60 / lags[ok][np.argmax(ac[ok])], 1)

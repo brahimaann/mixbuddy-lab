@@ -42,6 +42,10 @@ def main(argv=None):
     b.add_argument("--min-n", type=int, default=5,
                    help="skip a metric in a group with fewer songs than this")
 
+    lb = sub.add_parser("library", help="one row per song, for MixBuddy's compare_to_song")
+    lb.add_argument("--features", default=os.path.join("out", "features"))
+    lb.add_argument("--out", default=os.path.join("out", "library.json"))
+
     c = sub.add_parser("compare", help="compare one mix (and optional stems folder) to targets")
     c.add_argument("path", help="a mix file, or a folder of stems")
     c.add_argument("--targets", default=os.path.join("out", "targets.json"))
@@ -60,6 +64,9 @@ def main(argv=None):
     elif args.cmd == "musdb-hf":
         from .hf import run as hf_run
         hf_run(args.features, args.work, args.max_seconds or None)
+    elif args.cmd == "library":
+        from .library import build_library
+        print(f"library.json: {build_library(args.features, args.out)} songs -> {args.out}")
     elif args.cmd == "build":
         from .aggregate import build
         t = build(args.features, args.out, args.min_n)
