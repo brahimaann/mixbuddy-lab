@@ -29,10 +29,17 @@ def tolerance(key, t):
     return 0.02
 
 
-def check(metrics, targets, group="all"):
+LEVEL_SUFFIXES = (".lufs", ".true_peak_dbfs", ".crest_db")
+
+
+def check(metrics, targets, group="all", stage="mix"):
+    """stage="mix" skips absolute level/peak metrics: a pre-master mix is
+    meant to be quieter and peakier than a finished master."""
     g = targets["groups"].get(group) or targets["groups"]["all"]
     rows = []
     for k, v in metrics.items():
+        if stage == "mix" and k.endswith(LEVEL_SUFFIXES):
+            continue
         t = g["metrics"].get(k)
         if not t:
             continue
@@ -65,9 +72,9 @@ def song_from_path(path):
     return Song("input", "input", mix=mix, stems=stems)
 
 
-def compare_path(path, targets, group="all", max_seconds=90):
+def compare_path(path, targets, group="all", max_seconds=90, stage="mix"):
     res = analyze_song(song_from_path(path), max_seconds)
-    rows = check(song_metrics(res), targets, group)
+    rows = check(song_metrics(res), targets, group, stage)
     out = [f"Compared with {group} "
            f"({targets['groups'].get(group, targets['groups']['all'])['n_songs']} songs):"]
     flagged = [r for r in rows if r["outside"]]

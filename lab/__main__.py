@@ -28,6 +28,8 @@ def main(argv=None):
                    help="analyze only the middle N seconds (0 = whole song); default 90")
     e.add_argument("--limit", type=int, help="stop after N new songs")
     e.add_argument("--features", default=os.path.join("out", "features"))
+    e.add_argument("--demix", action="store_true",
+                   help="split full mixes into stems with Demucs first (pip install demucs; slow)")
 
     h = sub.add_parser("musdb-hf", help="stream MUSDB18-HQ from Hugging Face, keep only features")
     h.add_argument("--features", default=os.path.join("out", "features"))
@@ -44,6 +46,8 @@ def main(argv=None):
     c.add_argument("path", help="a mix file, or a folder of stems")
     c.add_argument("--targets", default=os.path.join("out", "targets.json"))
     c.add_argument("--group", default="all", help='e.g. "genre:rap" (default all)')
+    c.add_argument("--stage", choices=["mix", "master"], default="mix",
+                   help="mix (default) skips loudness/peak/crest; master checks them")
 
     args = ap.parse_args(argv)
     if args.mixbuddy:
@@ -52,7 +56,7 @@ def main(argv=None):
     if args.cmd == "extract":
         from .extract import run
         run(args.source, args.root, args.features, args.genre,
-            args.max_seconds or None, args.limit)
+            args.max_seconds or None, args.limit, demix=args.demix)
     elif args.cmd == "musdb-hf":
         from .hf import run as hf_run
         hf_run(args.features, args.work, args.max_seconds or None)
@@ -66,7 +70,7 @@ def main(argv=None):
         from .compare import compare_path
         with open(args.targets, encoding="utf-8") as fh:
             targets = json.load(fh)
-        for line in compare_path(args.path, targets, args.group):
+        for line in compare_path(args.path, targets, args.group, stage=args.stage):
             print(line)
     return 0
 

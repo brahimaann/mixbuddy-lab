@@ -13,7 +13,7 @@ from __future__ import annotations
 
 import numpy as np
 from scipy.ndimage import median_filter
-from scipy.signal import stft
+from scipy.signal import freqz, stft
 
 try:  # inside MixBuddy Lab
     from .dsp_bridge import dsp
@@ -43,6 +43,15 @@ def _db(x, floor=1e-12):
 def _band_edges(centres):
     k = 2 ** (1 / 6)
     return [(c / k, c * k) for c in centres]
+
+
+def _k_band_gains(fs):
+    """BS.1770 K-weighting power gain at each 1/3-octave centre."""
+    b1, a1, b2, a2 = dsp._k_weighting_coeffs(fs)
+    f = np.array(THIRD_OCT)
+    _, h1 = freqz(b1, a1, worN=f, fs=fs)
+    _, h2 = freqz(b2, a2, worN=f, fs=fs)
+    return (np.abs(h1 * h2) ** 2).astype(np.float32)[:, None]
 
 
 class StemEnvelope:
@@ -174,14 +183,31 @@ def between_stems(envs: dict) -> dict:
         if others:
             acc = np.sum(others, axis=0)
             voc = total(vocal)
-            act = vocal.active[:n] if len(vocal.active) >= n else np.ones(n, bool)
-            act = act & (voc.sum(axis=0) > 0)
+            # Active-vocal gate: frames within 30 dB of the vocal's loud frames
+            # (so demix bleed and instrumental sections don't count).
+            rms = vocal.frame_rms_db[:n]
+            if len(rms) < n:
+                rms = np.pad(rms, (0, n - len(rms)), constant_values=-120.0)
+            gate = max(SILENCE_DB, float(np.percentile(rms, 99)) - 30.0)
+            act = (rms > gate) & (voc.sum(axis=0) > 0)
             if act.sum() > 10:
                 v = voc[:, act]
                 a = acc[:, act]
-                # Overall vocal-over-beat level while the vocal is singing
+                # Vocal-over-beat while the vocal is active, three ways:
+                #  _db      raw power, full band
+                #  _kw_db   K-weighted (BS.1770), full band: closest to "LUFS"
+                #  _200_5k  K-weighted, 200 Hz-5 kHz only. Bass-heavy beats
+                #           read "vocal under the beat" full-band even when the
+                #           vocal clearly wins where words live; check both.
                 out["vocal_over_beat_db"] = round(float(np.median(
                     _db(v.sum(axis=0)) - _db(a.sum(axis=0)))), 2)
+                kg = _k_band_gains(vocal.fs)
+                vk, ak = v * kg, a * kg
+                out["vocal_over_beat_kw_db"] = round(float(
+                    _db(vk.sum()) - _db(ak.sum())), 2)
+                mid = [i for i, c in enumerate(THIRD_OCT) if 200 <= c <= 5000]
+                out["vocal_over_beat_200_5k_db"] = round(float(
+                    _db(vk[mid].sum()) - _db(ak[mid].sum())), 2)
                 per_band = {}
                 mask_idx = {}
                 for bname, (lo, hi) in MB_BANDS.items():

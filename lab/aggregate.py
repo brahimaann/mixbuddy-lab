@@ -66,7 +66,8 @@ def build(features_dir, out_path, min_n=MIN_N):
         m = song_metrics(res)
         src, gen = res.get("source", "unknown"), _genre(res.get("genre"))
         sources[src] = sources.get(src, 0) + 1
-        for grp in ("all", f"genre:{gen}", f"source:{src}"):
+        stage = res.get("stage", "master" if src == "crate" else "mix")
+        for grp in ("all", f"genre:{gen}", f"source:{src}", f"stage:{stage}"):
             bucket = groups.setdefault(grp, {"n_songs": 0, "metrics": {}})
             bucket["n_songs"] += 1
             for k, v in m.items():
@@ -97,7 +98,9 @@ def build(features_dir, out_path, min_n=MIN_N):
             "share of that stem's total energy; vocal_over_beat_* is vocal "
             "minus everything else while the vocal is active; "
             "vocal_masking_index is the share of time the beat is within 3 dB "
-            "of the vocal in that band."),
+            "of the vocal in that band. Absolute level metrics (lufs, "
+            "true_peak_dbfs, crest_db) only make sense against finished "
+            "masters; check a pre-master mix with stage=mix to skip them."),
         "groups": out_groups,
     }
     os.makedirs(os.path.dirname(os.path.abspath(out_path)), exist_ok=True)

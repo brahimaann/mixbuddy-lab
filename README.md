@@ -47,7 +47,9 @@ Between stems (`relations`):
 
 | Metric | Meaning |
 |---|---|
-| `vocal_over_beat_db` | Vocal minus everything else while the vocal is active |
+| `vocal_over_beat_db` | Vocal minus everything else while the vocal is active (raw power) |
+| `vocal_over_beat_kw_db` | Same, K-weighted (BS.1770), the closest thing to a LUFS difference |
+| `vocal_over_beat_200_5k_db` | Same, K-weighted, 200 Hz-5 kHz only. Check it with `_kw_db`: in bass-heavy genres the vocal can read under the beat full-band and still win clearly where the words live. If only the full-band number is low, trim the beat's low end; if this one is low, the vocal is actually buried. |
 | `vocal_over_beat_by_band_db.<band>` | Same, per band (is the vocal winning at 2-6 kHz?) |
 | `vocal_masking_index.<band>` | Share of time the beat is within 3 dB of the vocal in that band |
 | `stem_vs_mix_db.<stem>` | Each stem's level against the full mix |
@@ -92,6 +94,22 @@ python -m lab musdb-hf
 This pulls MUSDB18-HQ from its Hugging Face mirror one ~700 MB chunk at a
 time, analyzes each complete song, and deletes the audio. Only the feature
 files stay. It's safe to stop and restart.
+
+## Reference crate with stems (Demucs)
+
+```
+pip install demucs
+python -m lab extract --source crate --root D:\crate --demix
+```
+
+`--demix` splits each reference song into vocals/drums/bass/other with
+Demucs (htdemucs_ft), measures them, then deletes the separated audio. It's
+slow on a laptop CPU (about 2 minutes per song on a 4-core cloud box), so run
+it overnight or in the cloud. Crate songs are tagged `stage: master`.
+
+`compare` defaults to `--stage mix`, which skips loudness, true peak and
+crest: a pre-master mix shouldn't be told to match a finished master's
+level. Use `--stage master` for a finished master.
 
 ## Run it
 

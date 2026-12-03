@@ -7,6 +7,7 @@ Ctrl+C and pick up later (or run it overnight a chunk at a time).
 from __future__ import annotations
 
 import gc
+import shutil
 import json
 import os
 import time
@@ -81,7 +82,24 @@ def analyze_song(song, max_seconds=None):
     return result
 
 
-def run(source, root, out_dir, genre=None, max_seconds=None, limit=None, log=print):
+def analyze_demixed(song, max_seconds=None):
+    """Demix a full mix (crate song) with Demucs, then measure the stems."""
+    from .datasets import Song
+    from .demix import demix_to_dir
+
+    tmp, paths = demix_to_dir(song.mix, max_seconds)
+    try:
+        mix = paths.pop("mix")
+        res = analyze_song(Song(song.id, song.source, song.genre, mix,
+                                {k: [v] for k, v in paths.items()}), None)
+        res["demixed"] = "htdemucs_ft"
+        return res
+    finally:
+        shutil.rmtree(tmp, ignore_errors=True)
+
+
+def run(source, root, out_dir, genre=None, max_seconds=None, limit=None, log=print,
+        demix=False):
     reader = READERS[source]
     dest = os.path.join(out_dir, source)
     os.makedirs(dest, exist_ok=True)
@@ -95,7 +113,11 @@ def run(source, root, out_dir, genre=None, max_seconds=None, limit=None, log=pri
             continue
         t0 = time.time()
         try:
-            res = analyze_song(song, max_seconds)
+            if demix and not song.stems and song.mix:
+                res = analyze_demixed(song, max_seconds)
+            else:
+                res = analyze_song(song, max_seconds)
+            res["stage"] = "master" if source == "crate" else "mix"
         except Exception as exc:  # keep going; one bad file shouldn't stop a night run
             failed += 1
             log(f"  FAILED {song.id}: {exc}")
