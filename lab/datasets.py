@@ -176,5 +176,14 @@ def read_crate(root, genre=None):
             yield Song(_slug(name), "crate", g, p, {})
 
 
+def read_lossless(root, genre=None):
+    """15-20 WAV/FLAC references (CD rips, Bandcamp/Qobuz downloads, your own
+    masters): the only source trusted for true peak and 6 kHz+ (YouTube and
+    mp3 rips lose everything above ~16 kHz and smear peaks)."""
+    for s in read_crate(root, genre):
+        if os.path.splitext(s.mix)[1].lower() in (".wav", ".flac", ".aif", ".aiff"):
+            yield Song(s.id, "lossless", s.genre, s.mix, {})
+
+
 READERS = {"musdb": read_musdb, "moises": read_moises, "medley": read_medley,
-           "stems": read_stems, "crate": read_crate}
+           "stems": read_stems, "crate": read_crate, "lossless": read_lossless}

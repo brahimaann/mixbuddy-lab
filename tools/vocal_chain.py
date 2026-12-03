@@ -63,10 +63,14 @@ def main(takes_jsonl, demix_dir, targets_json, out):
                        "raw_median_db": round(float(np.median([r["raw"][b] for r in rows])), 1),
                        "finished_median_db": round(float(np.median([r["finished"][b] for r in rows])), 1),
                        "finished_rap_vocal_db": fin_rap.get(b)}
-        summ["crest"] = {"raw_median_db": float(np.median([r["raw_crest_db"] for r in rows])),
-                         "finished_median_db": float(np.nanmedian([r["finished_crest_db"] for r in rows]))}
-    json.dump({"songs": rows, "summary": summ, "n_songs": len(rows),
-               "n_takes": sum(r["takes"] for r in rows)}, open(out, "w"), indent=1)
+        # No crest here: the old take profiler and the lab measured crest
+        # differently. Both now use features.short_term_crest_db; compare
+        # crest once takes are re-profiled with it.
+    sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
+    from lab.schema import validate_vocal_chain
+    doc = {"songs": rows, "summary": summ, "n_songs": len(rows), "n_takes": sum(r["takes"] for r in rows)}
+    validate_vocal_chain(doc)
+    json.dump(doc, open(out, "w"), indent=1)
     print(len(rows), "songs,", sum(r["takes"] for r in rows), "takes ->", out)
     print(json.dumps(summ, indent=1))
 

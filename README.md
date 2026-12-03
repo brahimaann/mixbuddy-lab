@@ -141,6 +141,34 @@ personal, so they stay out of `targets.json`):
 Copy targets.json, library.json, history.json and vocal_chain.json to
 `%USERPROFILE%\.mix-buddy\`.
 
+## Research upgrades (2026-12)
+
+- **Shared dynamics**: `features.short_term_crest_db` (100 ms windows) and
+  `level_spread_db` (300 ms, voice-active) are the one definition of crest
+  and level movement in both the lab and MixBuddy. `estimate_compression`
+  fits ratio and gain reduction from a before/after pair.
+- **Sections**: `features.sections` splits a whole song into parts (Foote
+  novelty on per-bar band features), groups them into hook and verse and
+  reports hook-minus-verse loudness (3 s short-term), width above 1 kHz and,
+  with stems, vocal margin at 2-6 kHz. `tools/music/sections.py` runs it on
+  the music library; `python -m lab sections-merge` adds the results to the
+  music features so `build` puts `sections.*` ranges into targets.json.
+- **Dynamic masking**: `relations.dynamic_masking` measures masking only
+  while the vocal plays and gives dynamic-EQ targets for the beat.
+- **Lossless anchors**: `--source lossless` (WAV/FLAC only). Rips (`crate`,
+  `music`) no longer contribute true peak to targets.json. Their missing
+  >16 kHz barely moves the 6 kHz+ share (median 0.02 dB), so tone stays.
+- **Checks**: `lab/schema.py` (Pydantic) validates targets.json and
+  vocal_chain.json at build time; `out/manifest.json` holds a SHA-256 per
+  feature file, and targets.json carries the dataset hash.
+- **History**: `tools/own_history.py` adds `change_points` per habit
+  (ruptures PELT).
+- **Take pairing**: `tools/take_env.py` (on the PC) + `tools/pair_takes.py`
+  match raw takes to bounces by envelope cross-correlation.
+- **Ground truth**: `tests/test_synthetic.py` applies known EQ and
+  compression with pedalboard and checks the detectors recover them, and
+  checks loudness against pyloudnorm.
+
 ## Run it
 
 ```

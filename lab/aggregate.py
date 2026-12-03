@@ -24,7 +24,14 @@ LICENSES = {
     "stems": "Your own stems: yours.",
     "crate": "Reference tracks you own: only aggregate numbers are stored, never audio.",
     "music": "Your own music library: only aggregate numbers are stored, never audio.",
+    "lossless": "Your lossless references: only aggregate numbers are stored, never audio.",
 }
+# YouTube rips and mp3s: encoding adds inter-sample overs, so true peak is
+# learned from lossless sources only. Their missing >16 kHz moves the 6 kHz+
+# share by a median 0.02 dB (max 0.4, measured on 10 lossless bounces with a
+# 16 kHz low-pass), so tone metrics are kept.
+LOSSY_SOURCES = ("crate", "music")
+LOSSY_UNTRUSTED = (".true_peak_dbfs",)
 PCTS = (10, 25, 50, 75, 90)
 MIN_N = 5
 
@@ -54,6 +61,11 @@ def song_metrics(res):
         if not st.get("silent"):
             out.update(_flatten(st, f"stems.{g}"))
     out.update(_flatten(res.get("relations", {}), "relations"))
+    out.update(_flatten(res.get("sections", {}), "sections"))
+    if res.get("song_level"):
+        out.update(_flatten(res["song_level"], "mix"))  # whole-song crest_st / spread win over excerpt
+    if res.get("source") in LOSSY_SOURCES:
+        out = {k: v for k, v in out.items() if not k.endswith(LOSSY_UNTRUSTED)}
     return out
 
 
@@ -119,7 +131,28 @@ def build(features_dir, out_path, min_n=MIN_N):
         "groups": out_groups,
         "conditional": _conditional(all_res),
     }
+    targets["manifest"] = _manifest(files, out_path)
+    from .schema import validate_targets
+    validate_targets(targets)  # NaN, empty ranges or a broken layout fail here, not in FL Studio
     os.makedirs(os.path.dirname(os.path.abspath(out_path)), exist_ok=True)
     with open(out_path, "w", encoding="utf-8") as fh:
         json.dump(targets, fh, separators=(",", ":"))
     return targets
+
+
+def _manifest(files, out_path):
+    """SHA-256 of every feature file that went in, so a targets.json can be
+    traced to its exact data and a regression to the files that changed."""
+    import hashlib
+    h = hashlib.sha256()
+    rows = {}
+    for f in sorted(files):
+        with open(f, "rb") as fh:
+            d = hashlib.sha256(fh.read()).hexdigest()
+        rows[os.path.relpath(f, os.path.dirname(os.path.dirname(f)))] = d
+        h.update(d.encode())
+    mpath = os.path.join(os.path.dirname(os.path.abspath(out_path)), "manifest.json")
+    os.makedirs(os.path.dirname(mpath), exist_ok=True)
+    with open(mpath, "w", encoding="utf-8") as fh:
+        json.dump({"dataset_sha256": h.hexdigest(), "files": rows}, fh, indent=0)
+    return {"dataset_sha256": h.hexdigest(), "n_files": len(rows)}

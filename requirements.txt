@@ -1,3 +1,6 @@
 numpy>=2.0
 scipy>=1.13
 soundfile>=0.12
+pydantic>=2.5
+# optional, lab-only: change points in tools/own_history.py, tests/test_synthetic.py
+# ruptures>=1.1  pedalboard>=0.9  pyloudnorm>=0.1

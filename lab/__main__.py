@@ -21,7 +21,7 @@ def main(argv=None):
 
     e = sub.add_parser("extract", help="analyze songs into feature files")
     e.add_argument("--source", required=True,
-                   choices=["musdb", "moises", "medley", "stems", "crate"])
+                   choices=["musdb", "moises", "medley", "stems", "crate", "lossless"])
     e.add_argument("--root", required=True, help="dataset folder")
     e.add_argument("--genre", help="force a genre tag for every song")
     e.add_argument("--max-seconds", type=float, default=90,
@@ -41,6 +41,10 @@ def main(argv=None):
     b.add_argument("--out", default=os.path.join("out", "targets.json"))
     b.add_argument("--min-n", type=int, default=5,
                    help="skip a metric in a group with fewer songs than this")
+
+    sm = sub.add_parser("sections-merge", help="add whole-song hook/verse rows (tools/music/sections.py) to music features")
+    sm.add_argument("jsonl")
+    sm.add_argument("--features", default=os.path.join("out", "features"))
 
     lb = sub.add_parser("library", help="one row per song, for MixBuddy's compare_to_song")
     lb.add_argument("--features", default=os.path.join("out", "features"))
@@ -64,6 +68,31 @@ def main(argv=None):
     elif args.cmd == "musdb-hf":
         from .hf import run as hf_run
         hf_run(args.features, args.work, args.max_seconds or None)
+    elif args.cmd == "sections-merge":
+        import glob as _g
+        rows = {}
+        with open(args.jsonl, encoding="utf-8") as fh:
+            for line in fh:
+                r = json.loads(line)
+                if r.get("hook_minus_verse") is not None or "crest_st_db" in r:
+                    rows[r["idx"]] = r
+        n = 0
+        for f in _g.glob(os.path.join(args.features, "music", "music_*.json")):
+            idx = int(os.path.basename(f)[6:10])
+            r = rows.get(idx)
+            if not r:
+                continue
+            with open(f, encoding="utf-8") as fh:
+                d = json.load(fh)
+            d["song_level"] = {k: r[k] for k in ("crest_st_db", "level_spread_db") if k in r}
+            if r.get("confident") and r.get("hook_minus_verse"):
+                d["sections"] = {"hook_minus_verse": r["hook_minus_verse"]}
+            else:
+                d.pop("sections", None)
+            with open(f, "w", encoding="utf-8") as fh:
+                json.dump(d, fh, indent=1)
+            n += 1
+        print(f"sections merged into {n} music feature files")
     elif args.cmd == "library":
         from .library import build_library
         print(f"library.json: {build_library(args.features, args.out)} songs -> {args.out}")

@@ -117,7 +117,7 @@ def run(source, root, out_dir, genre=None, max_seconds=None, limit=None, log=pri
                 res = analyze_demixed(song, max_seconds)
             else:
                 res = analyze_song(song, max_seconds)
-            res["stage"] = "master" if source == "crate" else "mix"
+            res["stage"] = "master" if source in ("crate", "lossless") else "mix"
         except Exception as exc:  # keep going; one bad file shouldn't stop a night run
             failed += 1
             log(f"  FAILED {song.id}: {exc}")

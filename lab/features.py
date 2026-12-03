@@ -127,6 +127,9 @@ def analyze_stem(samples: np.ndarray, fs: int, name: str):
     out["lufs"] = round(lufs, 2) if np.isfinite(lufs) else None
     out["true_peak_dbfs"] = round(dsp.true_peak_dbfs(x, fs), 2)
     out["crest_db"] = round(20 * np.log10((peak + 1e-12) / rms), 2)
+    cst = short_term_crest_db(mid, fs)
+    if cst is not None:
+        out["crest_st_db"] = round(cst, 2)
     # Short-term loudness spread (rough LRA stand-in): p95 - p10 of active frames
     a = frame_rms_db[act]
     out["level_range_db"] = round(float(np.percentile(a, 95) - np.percentile(a, 10)), 2)
@@ -220,6 +223,9 @@ def between_stems(envs: dict) -> dict:
                     mask_idx[bname] = round(float(np.mean(_db(ab) > _db(vb) - 3)), 3)
                 out["vocal_over_beat_by_band_db"] = per_band
                 out["vocal_masking_index"] = mask_idx
+                dm = dynamic_masking(voc, acc, act, vocal.fs)
+                if dm:
+                    out["dynamic_masking"] = dm
 
     # Each stem's loudness relative to the full mix
     if "mix" in envs:
@@ -259,3 +265,296 @@ def rough_bpm(mono: np.ndarray, fs: int) -> float:
     if not ok.any():
         return 0.0
     return round(60 / lags[ok][np.argmax(ac[ok])], 1)
+
+
+
+# ---------------------------------------------------------------------------
+# Shared dynamics measures (one definition for MixBuddy and MixBuddy Lab)
+
+def _frames_db(mono, fs, win_s):
+    hop = max(1, int(win_s * fs))
+    n = len(mono) // hop
+    if n < 3:
+        return None, None, None
+    fr = np.asarray(mono[: n * hop], dtype=np.float32).reshape(n, hop)
+    ms = np.mean(fr.astype(np.float64) ** 2, axis=1)
+    pk = np.max(np.abs(fr), axis=1).astype(np.float64)
+    return _db(ms), pk, ms
+
+
+def _vad(level_db, floor_db=SILENCE_DB, below_top_db=30.0):
+    """Frames that hold the signal: above the silence floor and within
+    30 dB of the loud frames (99th percentile)."""
+    top = float(np.percentile(level_db, 99))
+    return level_db > max(floor_db, top - below_top_db)
+
+
+def short_term_crest_db(mono, fs, win_s=0.1):
+    """Median peak-to-RMS (dB) over 100 ms windows of the active signal.
+
+    One definition used everywhere (take checker, bus check, lab). Unlike a
+    whole-file crest it doesn't depend on how long the silences are or on
+    one stray peak, so a take and a finished vocal can be compared.
+    Typical: raw vocal 12-16 dB, compressed vocal 8-11, limited master 5-8.
+    """
+    lv, pk, ms = _frames_db(mono, fs, win_s)
+    if lv is None:
+        return None
+    act = _vad(lv)
+    if act.sum() < 3:
+        return None
+    return float(np.median(20 * np.log10((pk[act] + 1e-12) / np.sqrt(ms[act] + 1e-20))))
+
+
+def level_spread_db(mono, fs, win_s=0.3):
+    """How much the active level moves: p90 - p10 of 300 ms RMS frames,
+    voice-active frames only. High = needs riding/clip gain before the
+    compressor (more ratio would just pump)."""
+    lv, _, _ = _frames_db(mono, fs, win_s)
+    if lv is None:
+        return None
+    a = lv[_vad(lv)]
+    if len(a) < 5:
+        return None
+    return float(np.percentile(a, 90) - np.percentile(a, 10))
+
+
+# ---------------------------------------------------------------------------
+# Time-aligned (dynamic) masking: only while the vocal plays
+
+def dynamic_masking(voc, beat, act, fs, max_targets=2):
+    """voc, beat: (bands, frames) power; act: vocal-active frames.
+
+    Returns how much of the beat's level in each masking band happens while
+    the vocal plays vs. between phrases, and up to two dynamic-EQ targets for
+    the beat bus keyed from the vocal (centre, Q, max depth 3 dB). A static
+    cut would also thin the beat between phrases; a keyed dip doesn't.
+    """
+    if act.sum() < 10 or (~act).sum() < 10:
+        return None
+    rows = []
+    for i, c in enumerate(THIRD_OCT):
+        if not 250 <= c <= 5000:
+            continue
+        v = _db(voc[i, act])
+        b = _db(beat[i, act])
+        over = b - (v - 3)          # >0: beat within 3 dB of / above the vocal
+        share = float(np.mean(over > 0))
+        excess = float(np.median(np.clip(over[over > 0], 0, None))) if share > 0 else 0.0
+        between = float(np.median(_db(beat[i, ~act])))
+        during = float(np.median(b))
+        rows.append({"hz": c, "masked_share": round(share, 3), "excess_db": round(excess, 2),
+                     "beat_during_vs_between_db": round(during - between, 2)})
+    if not rows:
+        return None
+    # Weight by how much the vocal relies on the band (speech intelligibility
+    # lives 1-4 kHz) so a masked 300 Hz band doesn't outrank 2.5 kHz.
+    weight = {c: (1.0 if 1000 <= c <= 4000 else 0.6) for c in THIRD_OCT}
+    ranked = sorted(rows, key=lambda r: -r["masked_share"] * weight[r["hz"]])
+    targets, used = [], []
+    for r in ranked:
+        if r["masked_share"] < 0.35 or len(targets) >= max_targets:
+            break
+        if any(abs(np.log2(r["hz"] / u)) < 0.67 for u in used):
+            continue
+        used.append(r["hz"])
+        # neighbours that are also masked widen the band (lower Q)
+        nb = [q for q in rows if abs(np.log2(q["hz"] / r["hz"])) <= 0.34 and q["masked_share"] >= 0.35]
+        q = 2.0 if len(nb) <= 1 else (1.4 if len(nb) == 2 else 1.0)
+        targets.append({"freq_hz": r["hz"], "q": q,
+                        "max_cut_db": round(float(np.clip(r["excess_db"], 1.0, 3.0)), 1),
+                        "masked_share": r["masked_share"],
+                        "attack_ms": 15, "release_ms": 150})
+    return {"bands": rows, "dynamic_eq_targets": targets}
+
+
+# ---------------------------------------------------------------------------
+# Sections: split a song into parts, then compare hooks with verses
+
+def _st_loudness(env, win_s=3.0):
+    """3 s short-term loudness (LUFS) per 100 ms frame from the K-weighted
+    band envelope. ST_CAL puts it on the BS.1770 scale (checked against
+    pyloudnorm in tests: within ~0.5 LU on music)."""
+    kg = _k_band_gains(env.fs)
+    p = ((env.mid + env.side) * kg).sum(axis=0)
+    k = np.ones(max(1, int(round(win_s / HOP_S))))
+    ms = np.convolve(p, k / len(k), mode="same")
+    return -0.691 + _db(ms) + ST_CAL
+
+
+ST_CAL = 4.3
+
+
+def _novelty(feat, half):
+    """Foote checkerboard novelty on a cosine self-similarity matrix."""
+    X = feat / (np.linalg.norm(feat, axis=0, keepdims=True) + 1e-9)
+    S = X.T @ X
+    n = S.shape[0]
+    g = np.outer(np.hanning(2 * half), np.hanning(2 * half))
+    sgn = np.ones((2 * half, 2 * half))
+    sgn[:half, half:] = -1
+    sgn[half:, :half] = -1
+    K = g * sgn
+    nov = np.zeros(n)
+    Sp = np.pad(S, half, mode="edge")
+    for i in range(n):
+        nov[i] = np.sum(Sp[i:i + 2 * half, i:i + 2 * half] * K)
+    return np.maximum(nov, 0)
+
+
+def sections(env, bpm=None, vocal=None, beat=None, vocal_act=None, min_len_s=12.0):
+    """Find song parts and compare the hook with the verse.
+
+    env: the mix StemEnvelope (whole song, not a 90 s excerpt).
+    vocal, beat: optional (bands, frames) power for 2-6 kHz vocal margin.
+    Segmentation: band-energy features averaged per bar (4 beats at the
+    rough tempo, else 2 s), Foote novelty with an 8-bar kernel, peaks at
+    least min_len_s apart. Parts are grouped by similarity; the hook is the
+    loudest part that repeats, the verse the longest other repeated part.
+    """
+    nf = env.mid.shape[1]
+    if nf * HOP_S < 45:
+        return {"error": "Need at least 45 s of song to find sections."}
+    beat_s = 60.0 / bpm if bpm and 60 <= bpm <= 200 else 0.5
+    while beat_s < 0.4:
+        beat_s *= 2
+    bar = max(1, int(round(4 * beat_s / HOP_S)))
+    nb = nf // bar
+    F = _db(env.mid[:, : nb * bar]).reshape(len(THIRD_OCT), nb, bar).mean(axis=2)
+    F = F - F.mean(axis=1, keepdims=True)
+    st = _st_loudness(env)[:nf]
+    side_hi = [i for i, c in enumerate(THIRD_OCT) if c >= 1000]
+    width = _db(env.side[side_hi].sum(axis=0)) - _db(env.mid[side_hi].sum(axis=0))
+    F = np.vstack([F, 3 * (st[: nb * bar].reshape(nb, bar).mean(axis=1) - st.mean())[None, :]])
+    half = 4 if nb >= 24 else 2
+    nov = _novelty(F, half)
+    min_bars = max(2, int(round(min_len_s / (bar * HOP_S))))
+    cand = [i for i in range(1, nb - 1) if nov[i] >= nov[i - 1] and nov[i] >= nov[i + 1]
+            and nov[i] > np.percentile(nov, 60)]
+    bounds = [0]
+    for i in sorted(cand, key=lambda i: -nov[i]):
+        if all(abs(i - b) >= min_bars for b in bounds + [nb]):
+            bounds.append(i)
+    bounds = sorted(bounds) + [nb]
+    segs = []
+    for a, b in zip(bounds[:-1], bounds[1:]):
+        f0, f1 = a * bar, b * bar
+        segs.append({"start_s": round(f0 * HOP_S, 1), "end_s": round(f1 * HOP_S, 1),
+                     "_vec": F[:, a:b].mean(axis=1),
+                     "lufs_st": round(float(np.median(st[f0:f1])), 2),
+                     "width_hi_db": round(float(np.median(width[f0:f1])), 2)})
+        if vocal is not None and beat is not None and vocal_act is not None:
+            hm = [i for i, c in enumerate(THIRD_OCT) if 2000 <= c <= 6000]
+            sel = np.zeros(nf, dtype=bool)
+            sel[f0:f1] = True
+            sel &= vocal_act[:nf]
+            if sel.sum() >= 10:
+                segs[-1]["vocal_over_beat_2_6k_db"] = round(float(
+                    _db(vocal[hm][:, sel].sum()) - _db(beat[hm][:, sel].sum())), 2)
+    # Intro/outro: a short, quieter first or last part is left out.
+    body = list(range(len(segs)))
+    medl = np.median([s["lufs_st"] for s in segs])
+    for end in (0, -1):
+        if len(body) > 3:
+            s0 = segs[body[end]]
+            if s0["end_s"] - s0["start_s"] < 25 and s0["lufs_st"] < medl - 1:
+                body.pop(end if end == 0 else len(body) - 1)
+    # Breakdowns (much quieter than the rest) are neither hook nor verse.
+    body = [i for i in body if segs[i]["lufs_st"] >= medl - 4]
+    for s in segs:
+        s["part"] = "other"
+    if len(body) < 3:
+        return {"sections": [{k: v for k, v in s.items() if k != "_vec"} for s in segs],
+                "confident": False, "note": "Too few parts to compare."}
+    # Two groups by k-means on standardised part features (tone shape,
+    # loudness, width): the louder group is the hook, the other the verse.
+    V = np.array([segs[i]["_vec"] for i in body])
+    V = (V - V.mean(0)) / (V.std(0) + 1e-6)
+    lo = np.array([segs[i]["lufs_st"] for i in body])
+    c0, c1 = V[int(np.argmax(lo))], V[int(np.argmin(lo))]
+    for _ in range(20):
+        lab = np.array([0 if np.sum((v - c0) ** 2) <= np.sum((v - c1) ** 2) else 1 for v in V])
+        if lab.min() == lab.max():
+            break
+        c0, c1 = V[lab == 0].mean(0), V[lab == 1].mean(0)
+    for i, l in zip(body, lab):
+        segs[i]["part"] = "hook" if l == 0 else "verse"
+    for s in segs:
+        s.pop("_vec")
+    H = [s for s in segs if s["part"] == "hook"]
+    V_ = [s for s in segs if s["part"] == "verse"]
+    def span(seq):
+        return sum(s["end_s"] - s["start_s"] for s in seq)
+    tot = span(H) + span(V_)
+    out = {"sections": segs, "bar_s": round(bar * HOP_S, 2),
+           "confident": bool(len(H) >= 2 and len(V_) >= 2 and tot
+                             and min(span(H), span(V_)) >= 0.2 * tot)}
+    if not H or not V_:
+        out["note"] = "Song doesn't split into clearly different parts."
+        return out
+    if np.median([s["lufs_st"] for s in H]) < np.median([s["lufs_st"] for s in V_]):
+        H, V_ = V_, H
+        for s in segs:
+            if s["part"] in ("hook", "verse"):
+                s["part"] = "verse" if s["part"] == "hook" else "hook"
+    V = V_
+
+    def med(seq, key):
+        vals = [s[key] for s in seq if key in s]
+        return float(np.median(vals)) if vals else None
+    out["hook_minus_verse"] = {
+        "lufs_st_db": round(med(H, "lufs_st") - med(V, "lufs_st"), 2),
+        "width_hi_db": round(med(H, "width_hi_db") - med(V, "width_hi_db"), 2)}
+    vh, vv = med(H, "vocal_over_beat_2_6k_db"), med(V, "vocal_over_beat_2_6k_db")
+    if vh is not None and vv is not None:
+        out["hook_minus_verse"]["vocal_over_beat_2_6k_db"] = round(vh - vv, 2)
+    return out
+
+
+def estimate_compression(raw, processed, fs, frame_s=0.02):
+    """Compare the same signal before and after a compressor (time-aligned,
+    e.g. a raw take and the same take printed through the chain) and fit a
+    hard-knee static curve: ratio, where it starts acting, gain reduction.
+
+    Frames: 20 ms peak levels (closest to what a compressor's detector
+    sees; RMS frames under-read the ratio). Make-up gain is read from the
+    quietest active frames, then a grid search over the knee fits
+    out = T + (in - T) / R above it by least squares. Checked against
+    pedalboard's compressor at 3:1 and 6:1 (tests/test_synthetic.py).
+    """
+    def peaks(x):
+        hop = max(1, int(frame_s * fs))
+        n = len(x) // hop
+        return 20 * np.log10(np.abs(np.asarray(x)[: n * hop]).reshape(n, hop).max(axis=1) + 1e-9)
+    if len(raw) < fs or len(processed) < fs:
+        return None
+    a, b = peaks(raw), peaks(processed)
+    n = min(len(a), len(b))
+    a, b = a[:n], b[:n]
+    act = _vad(a, below_top_db=40.0)
+    x, y = a[act], b[act]
+    if len(x) < 30:
+        return None
+    lo = x < np.percentile(x, 20)
+    makeup = float(np.median(y[lo] - x[lo]))
+    y = y - makeup
+    best = None
+    for T in np.percentile(x, np.arange(20, 91, 2)):
+        above = x > T
+        if above.sum() < 10:
+            continue
+        dx, dy = x[above] - T, y[above] - T
+        slope = float(np.sum(dx * dy) / (np.sum(dx * dx) + 1e-12))
+        if slope <= 0.02:
+            continue
+        err = np.sum((dy - slope * dx) ** 2) + np.sum((y[~above] - x[~above]) ** 2)
+        if best is None or err < best[0]:
+            best = (err, float(T), slope)
+    if best is None:
+        return {"ratio": 1.0, "gain_reduction_db": 0.0, "makeup_db": round(makeup, 1)}
+    _, T, slope = best
+    gr = x[x > T] - y[x > T]
+    return {"knee_peak_dbfs": round(T, 1), "ratio": round(1 / slope, 2),
+            "gain_reduction_db": round(float(np.median(gr)), 1),
+            "gain_reduction_p90_db": round(float(np.percentile(gr, 90)), 1),
+            "makeup_db": round(makeup, 1)}
