@@ -57,13 +57,24 @@ def song_metrics(res):
     return out
 
 
+def _conditional(all_res):
+    from .conditional import build as cbuild
+    try:
+        return cbuild(all_res, song_metrics)
+    except Exception as exc:  # never block targets.json on the extra model
+        return {"error": repr(exc)[:200]}
+
+
 def build(features_dir, out_path, min_n=MIN_N):
     files = [f for f in glob.glob(os.path.join(features_dir, "*", "*.json"))]
     groups = {}
     sources = {}
+    all_res = []
     for f in files:
         with open(f, encoding="utf-8") as fh:
             res = json.load(fh)
+        res["_genre"] = _genre(res.get("genre"))
+        all_res.append(res)
         m = song_metrics(res)
         src, gen = res.get("source", "unknown"), _genre(res.get("genre"))
         sources[src] = sources.get(src, 0) + 1
@@ -106,6 +117,7 @@ def build(features_dir, out_path, min_n=MIN_N):
             "true_peak_dbfs, crest_db) only make sense against finished "
             "masters; check a pre-master mix with stage=mix to skip them."),
         "groups": out_groups,
+        "conditional": _conditional(all_res),
     }
     os.makedirs(os.path.dirname(os.path.abspath(out_path)), exist_ok=True)
     with open(out_path, "w", encoding="utf-8") as fh:
