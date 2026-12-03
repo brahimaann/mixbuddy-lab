@@ -82,6 +82,17 @@ renders, not real mixes).
 personal training data. `targets.json` lists every source and its licence;
 look again before using it in anything sold.
 
+## No download: stream MUSDB18-HQ
+
+```
+pip install pyarrow
+python -m lab musdb-hf
+```
+
+This pulls MUSDB18-HQ from its Hugging Face mirror one ~700 MB chunk at a
+time, analyzes each complete song, and deletes the audio. Only the feature
+files stay. It's safe to stop and restart.
+
 ## Run it
 
 ```

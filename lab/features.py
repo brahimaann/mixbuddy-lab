@@ -123,15 +123,18 @@ def analyze_stem(samples: np.ndarray, fs: int, name: str):
     out["level_range_db"] = round(float(np.percentile(a, 95) - np.percentile(a, 10)), 2)
 
     # Tonal balance: MixBuddy band energies relative to the stem's total (dB)
-    Pm = P[:, :]
-    tot = Pm[:, act[: Pm.shape[1]]].sum() if act[: Pm.shape[1]].any() else Pm.sum()
+    nf = min(P.shape[1], len(act))  # STFT and RMS frame counts can differ by one
+    Pm, fa = P[:, :nf], act[:nf]
+    if not fa.any():
+        fa = np.ones(nf, dtype=bool)
+    tot = Pm[:, fa].sum()
     tilt = {}
     for bname, (lo, hi) in MB_BANDS.items():
         m = (f >= lo) & (f < hi)
-        tilt[bname] = round(float(_db(Pm[m][:, act[: Pm.shape[1]]].sum() / (tot + 1e-20))), 2)
+        tilt[bname] = round(float(_db(Pm[m][:, fa].sum() / (tot + 1e-20))), 2)
     out["band_share_db"] = tilt
 
-    spec = Pm[:, act[: Pm.shape[1]]].mean(axis=1)
+    spec = Pm[:, fa].mean(axis=1)
     cs = np.cumsum(spec)
     out["centroid_hz"] = round(float((f * spec).sum() / (spec.sum() + 1e-20)), 1)
     out["rolloff85_hz"] = round(float(f[np.searchsorted(cs, 0.85 * cs[-1])]), 1)

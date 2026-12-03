@@ -29,6 +29,11 @@ def main(argv=None):
     e.add_argument("--limit", type=int, help="stop after N new songs")
     e.add_argument("--features", default=os.path.join("out", "features"))
 
+    h = sub.add_parser("musdb-hf", help="stream MUSDB18-HQ from Hugging Face, keep only features")
+    h.add_argument("--features", default=os.path.join("out", "features"))
+    h.add_argument("--work", default=os.path.join("out", "hf_work"), help="temp folder for one chunk")
+    h.add_argument("--max-seconds", type=float, default=90)
+
     b = sub.add_parser("build", help="aggregate feature files into targets.json")
     b.add_argument("--features", default=os.path.join("out", "features"))
     b.add_argument("--out", default=os.path.join("out", "targets.json"))
@@ -48,6 +53,9 @@ def main(argv=None):
         from .extract import run
         run(args.source, args.root, args.features, args.genre,
             args.max_seconds or None, args.limit)
+    elif args.cmd == "musdb-hf":
+        from .hf import run as hf_run
+        hf_run(args.features, args.work, args.max_seconds or None)
     elif args.cmd == "build":
         from .aggregate import build
         t = build(args.features, args.out, args.min_n)
